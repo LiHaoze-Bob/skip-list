@@ -1,0 +1,211 @@
+#include "skip_list.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static void usage(FILE *out)
+{
+    fprintf(out, "Usage: benchmark [-n N] [-p P] [-h MAX_HEIGHT] [-s SEED] [--keys K1 K2 ...]\n"
+                 "  -n, --n           number of keys (default 100000)\n"
+                 "  -p, --p           probability in [0,1] (default runs 0.25, 0.5, 0.75)\n"
+                 "  -h, --max-height  height limit 1..%d (default %d)\n"
+                 "  -s, --seed        unsigned 32-bit skip list seed (default 42)\n"
+                 "  --keys            distinct int keys in insertion order, must come last\n",
+            SKIP_LIST_MAX_HEIGHT, SKIP_LIST_MAX_HEIGHT);
+}
+
+static bool parse_integer(const char *text, intmax_t min, intmax_t max, intmax_t *result)
+{
+    char *end;
+    errno = 0;
+    intmax_t value = strtoimax(text, &end, 10);
+    if (errno || end == text || *end || value < min || value > max) {
+        fprintf(stderr, "Expected an integer in [%" PRIdMAX ", %" PRIdMAX "], got '%s'\n",
+                min, max, text);
+        return false;
+    }
+    *result = value;
+    return true;
+}
+
+static int compare_keys(const void *a, const void *b)
+{
+    int left = *(const int *)a;
+    int right = *(const int *)b;
+    return (left > right) - (left < right);
+}
+
+static void shuffle(int *keys, size_t count, uint32_t seed)
+{
+    for (size_t i = count; i > 1; --i) {
+        seed = seed * UINT32_C(1664525) + UINT32_C(1013904223);
+        size_t j = ((uint64_t)seed * i) >> 32;
+        int tmp = keys[i - 1];
+        keys[i - 1] = keys[j];
+        keys[j] = tmp;
+    }
+}
+
+static double elapsed_ms(clock_t start)
+{
+    return 1000.0 * (clock() - start) / CLOCKS_PER_SEC;
+}
+
+static bool run_experiment(const char *name, const SkipListConfig *config,
+                           const int *keys, const int *queries, size_t count)
+{
+    SkipList *list = skip_list_create_with_config(config);
+    if (list == NULL) {
+        return false;
+    }
+
+    clock_t start = clock();
+    for (size_t i = 0; i < count; ++i) {
+        if (skip_list_insert(list, keys[i]) != SKIP_LIST_INSERTED) {
+            skip_list_destroy(list);
+            return false;
+        }
+    }
+    double insert_ms = elapsed_ms(start);
+
+    start = clock();
+    size_t hits = 0;
+    for (size_t i = 0; i < count; ++i) {
+        hits += skip_list_contains(list, queries[i]);
+    }
+    double search_ms = elapsed_ms(start);
+
+    SkipListStats stats = skip_list_stats(list);
+    size_t links = 0;
+    for (int level = 0; level < stats.height; ++level) {
+        links += stats.level_sizes[level];
+    }
+
+    start = clock();
+    size_t removed = 0;
+    for (size_t i = 0; i < count; ++i) {
+        removed += skip_list_delete(list, keys[i]);
+    }
+    double delete_ms = elapsed_ms(start);
+    skip_list_destroy(list);
+    if (hits != count || removed != count || stats.level_sizes[0] != count) {
+        return false;
+    }
+    printf("%s,%zu,%" PRIu32 ",%.15g,%d,%d,%.4f,%.3f,%.3f,%.3f\n",
+           name, count, config->seed, config->p, config->max_height,
+           stats.height, (double)links / count, insert_ms, search_ms, delete_ms);
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    size_t count = 0;
+    char **input = NULL;
+    double probabilities[] = {0.25, 0.5, 0.75};
+    size_t runs = sizeof(probabilities) / sizeof(probabilities[0]);
+    SkipListConfig config = skip_list_default_config(42);
+    config.height = skip_list_geometric_height;
+
+    for (int i = 1; i < argc; ++i) {
+        const char *option = argv[i];
+        if (strcmp(option, "--help") == 0) {
+            usage(stdout);
+            return EXIT_SUCCESS;
+        }
+        if (++i == argc) {
+            usage(stderr);
+            return EXIT_FAILURE;
+        }
+        const char *value = argv[i];
+        intmax_t number;
+        if (strcmp(option, "-n") == 0 || strcmp(option, "--n") == 0) {
+            if (!parse_integer(value, 1, INT_MAX, &number)) {
+                return EXIT_FAILURE;
+            }
+            count = (size_t)number;
+        } else if (strcmp(option, "-p") == 0 || strcmp(option, "--p") == 0) {
+            char *end;
+            errno = 0;
+            double p = strtod(value, &end);
+            if (errno || end == value || *end || !(p >= 0 && p <= 1)) {
+                fprintf(stderr, "Expected a probability in [0,1], got '%s'\n", value);
+                return EXIT_FAILURE;
+            }
+            probabilities[0] = p;
+            runs = 1;
+        } else if (strcmp(option, "-h") == 0 || strcmp(option, "--max-height") == 0 ||
+                   strcmp(option, "--max_height") == 0) {
+            if (!parse_integer(value, 1, SKIP_LIST_MAX_HEIGHT, &number)) {
+                return EXIT_FAILURE;
+            }
+            config.max_height = (int)number;
+        } else if (strcmp(option, "-s") == 0 || strcmp(option, "--seed") == 0) {
+            if (!parse_integer(value, 0, UINT32_MAX, &number)) {
+                return EXIT_FAILURE;
+            }
+            config.seed = (uint32_t)number;
+        } else if (strcmp(option, "--keys") == 0) {
+            input = argv + i;
+            if (count && count != (size_t)(argc - i)) {
+                fputs("The number of keys must match n.\n", stderr);
+                return EXIT_FAILURE;
+            }
+            count = (size_t)(argc - i);
+            break;
+        } else {
+            usage(stderr);
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (count == 0) {
+        count = 100000;
+    }
+    int *keys = calloc(count, sizeof(*keys));
+    int *queries = calloc(count, sizeof(*queries));
+    int status = EXIT_FAILURE;
+    if (keys == NULL || queries == NULL) {
+        fputs("Cannot allocate benchmark data.\n", stderr);
+        goto cleanup;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        intmax_t key = (intmax_t)i;
+        if (input && !parse_integer(input[i], INT_MIN, INT_MAX, &key)) {
+            goto cleanup;
+        }
+        keys[i] = (int)key;
+        queries[i] = keys[i];
+    }
+    if (input) {
+        qsort(queries, count, sizeof(*queries), compare_keys);
+        for (size_t i = 1; i < count; ++i) {
+            if (queries[i] == queries[i - 1]) {
+                fprintf(stderr, "Duplicate key: %d\n", queries[i]);
+                goto cleanup;
+            }
+        }
+    } else {
+        shuffle(keys, count, 12345);
+    }
+    shuffle(queries, count, 67890);
+
+    puts("variant,n,seed,p,max_height,height,mean_height,insert_ms,search_ms,delete_ms");
+    for (size_t i = 0; i < runs; ++i) {
+        config.p = probabilities[i];
+        if (!run_experiment("geometric", &config, keys, queries, count)) {
+            fprintf(stderr, "Experiment failed for p=%g\n", config.p);
+            goto cleanup;
+        }
+    }
+    status = EXIT_SUCCESS;
+
+cleanup:
+    free(keys);
+    free(queries);
+    return status;
+}
