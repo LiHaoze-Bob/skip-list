@@ -4,9 +4,41 @@
 
 The C11 implementation stores a set of distinct `int` keys. Each node holds one key and a flexible array of forward pointers. A node of height *h* has pointers at levels 0 through *h* − 1. Level 0 links every key in strictly increasing order. Each higher level links the subset of nodes tall enough to reach it.
 
-The head has room for all 32 levels. Searches compare only the keys of its successors, so both `INT_MIN` and `INT_MAX` are valid keys. An empty list starts with one active level and a null forward pointer.
+The head has room for the configured maximum height, which ranges from 1 to 32. Searches compare only the keys of its successors, so both `INT_MIN` and `INT_MAX` are valid keys. An empty list starts with one active level and a null forward pointer.
 
-Each list has its own xorshift32 generator. For each new key, the generator produces one 32-bit word. The node starts at height 1 and gains one level for each trailing zero bit, up to height 32. For example, a word ending in binary `100` gives height 3. This implements the usual promotion rule with probability approximately one half per level. Passing a seed to `skip_list_create` makes the tower layout reproducible for the same sequence of operations. A zero seed uses the initial state 1 because xorshift32 would otherwise stay at zero.
+`skip_list_create(seed)` uses xorshift32, a maximum height of 32 and a promotion probability of 0.5. The default policy counts trailing zero bits in one random word. For example, a word ending in binary `100` gives height 3. A zero seed starts xorshift32 at 1. This preserves the original tower layout for a given insertion sequence.
+
+### Configuration and experiments
+
+To compare promotion probabilities, start with the default configuration and select the same sampling method for every run.
+
+```c
+SkipListConfig config = skip_list_default_config(42);
+config.max_height = 16;
+config.p = 0.25;
+config.height = skip_list_geometric_height;
+SkipList *list = skip_list_create_with_config(&config);
+if (list != NULL) {
+    skip_list_insert(list, 10);
+    skip_list_destroy(list);
+}
+```
+
+Each list copies its configuration and owns its 32-bit random state. The `random` callback updates that state and returns a 32-bit word. The `height` callback receives the key, configuration and state. It can draw words through `config->random(state)` or choose a height directly from the key. An out-of-range height returns `SKIP_LIST_INVALID_HEIGHT`. Only a successful insertion commits the updated random state.
+
+`skip_list_geometric_height` promotes while the next random word is below *p* × 2³² and the height is below the cap. The default policy delegates to this sampler for probabilities other than 0.5. Valid probabilities include both endpoints. At 0 every node stays at level 0, and at 1 every node reaches the cap. Invalid configurations and allocation failures cause creation to return `NULL`.
+
+By default, `make -s benchmark` runs three probabilities (0.25, 0.5 and 0.75) on the same 100,000 distinct keys. To run a single configuration, build the driver and pass the key count, promotion probability, height limit and skip list seed on the command line.
+
+```sh
+make build/benchmark
+./build/benchmark -n 100000 -p 0.3 -h 24 -s 42 > results.csv
+./build/benchmark -p 0.5 --keys 10 -3 42 7
+```
+
+The default workload shuffles the integers from 0 through *n* − 1. The optional final argument `--keys` supplies distinct integers in insertion order. It sets *n* automatically, and an explicit `-n` must match the number of keys. The driver shuffles successful lookups independently of the skip list seed and deletes keys in insertion order. All runs use the per-level sampler, including at *p* = 0.5. Times are total CPU milliseconds per phase. The maximum height of 32 can truncate tall towers, particularly at *p* = 0.75.
+
+Outside the timed phases, `skip_list_stats` traverses the active levels and counts data nodes on each level. The sum of these counts equals the number of forward pointer slots across all data nodes. Dividing by the level-0 count gives the mean node height.
 
 ### Search and insertion
 
@@ -24,6 +56,6 @@ The list owns the head and every data node. To destroy the list, `skip_list_dest
 
 ### Verification
 
-`make test` runs the boundary cases and a reference-set comparison. The boundary cases exercise an empty list, repeated insertion followed by a single deletion, deletion of a missing key between existing keys, both integer limits, and reuse after the last deletion. A fixed seed gives the first node a full-height tower so that deleting it exercises the highest level. The comparison replays 10,000 mixed insertions, searches, and deletions under each of two seeds and checks the results against a boolean membership array.
+`make test` checks empty lists, duplicate insertion, missing keys, integer limits, deletion of a full-height node and reuse after the last deletion. It also tests custom callbacks and rejects invalid configurations and heights. A comparison against a boolean membership array replays 10,000 mixed operations for each of four configurations, including a single-level list.
 
 `make sanitize` runs the same suite with AddressSanitizer and UndefinedBehaviorSanitizer. Both test targets passed. A separate macOS `leaks` run reported zero leaked bytes.
