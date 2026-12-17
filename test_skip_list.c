@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 
@@ -48,12 +49,12 @@ static void test_boundaries(void)
     skip_list_destroy(list);
 }
 
-static void test_mixed_operations(uint32_t seed)
+static void test_mixed_operations(SkipListConfig config)
 {
     enum { KEY_COUNT = 257 };
     bool present[KEY_COUNT] = {false};
     uint32_t state = 12345;
-    SkipList *list = skip_list_create(seed);
+    SkipList *list = skip_list_create_with_config(&config);
     assert(list != NULL);
     for (int step = 0; step < 10000; ++step) {
         state = state * UINT32_C(1664525) + UINT32_C(1013904223);
@@ -81,12 +82,133 @@ static void test_mixed_operations(uint32_t seed)
     skip_list_destroy(list);
 }
 
+static void test_default_layout(void)
+{
+    SkipList *list = skip_list_create(UINT32_C(0x88004000));
+    assert(list != NULL);
+    assert(skip_list_insert(list, 9) == SKIP_LIST_INSERTED);
+    SkipListStats stats = skip_list_stats(list);
+    assert(stats.height == 32);
+    assert(stats.level_sizes[31] == 1);
+    assert(skip_list_delete(list, 9));
+    stats = skip_list_stats(list);
+    assert(stats.height == 1 && stats.level_sizes[0] == 0);
+    skip_list_destroy(list);
+}
+
+static uint32_t next_integer(uint32_t *state)
+{
+    return (*state)++;
+}
+
+static int height_from_key(int key, const SkipListConfig *config, uint32_t *state)
+{
+    (void)config;
+    (void)state;
+    return key;
+}
+
+static void test_invalid_height(void)
+{
+    SkipListConfig config = skip_list_default_config(1);
+    config.max_height = 2;
+    config.height = height_from_key;
+    SkipList *list = skip_list_create_with_config(&config);
+    assert(list != NULL);
+    assert(skip_list_insert(list, 0) == SKIP_LIST_INVALID_HEIGHT);
+    assert(skip_list_insert(list, 3) == SKIP_LIST_INVALID_HEIGHT);
+    assert(skip_list_stats(list).level_sizes[0] == 0);
+    assert(skip_list_insert(list, 2) == SKIP_LIST_INSERTED);
+    assert(skip_list_stats(list).height == 2);
+    skip_list_destroy(list);
+}
+
+static void test_policies(void)
+{
+    SkipListConfig config = skip_list_default_config(4);
+    config.max_height = 3;
+    config.random = next_integer;
+    SkipList *list = skip_list_create_with_config(&config);
+    assert(list != NULL);
+    config.height = height_from_key;
+    SkipList *other = skip_list_create_with_config(&config);
+    assert(other != NULL);
+    for (int key = 1; key <= 3; ++key) {
+        assert(skip_list_insert(list, key) == SKIP_LIST_INSERTED);
+        assert(skip_list_insert(list, key) == SKIP_LIST_EXISTS);
+        assert(skip_list_insert(other, key) == SKIP_LIST_INSERTED);
+    }
+    SkipListStats stats = skip_list_stats(list);
+    assert(stats.height == 3 && stats.level_sizes[0] == 3);
+    assert(stats.level_sizes[1] == 2 && stats.level_sizes[2] == 1);
+    assert(skip_list_delete(list, 1));
+    assert(skip_list_stats(list).height == 2);
+    stats = skip_list_stats(other);
+    assert(stats.level_sizes[1] == 2 && stats.level_sizes[2] == 1);
+    assert(skip_list_delete(other, 1));
+    assert(skip_list_stats(other).height == 3);
+    skip_list_destroy(other);
+    skip_list_destroy(list);
+}
+
+static void test_probability(void)
+{
+    SkipListConfig config = skip_list_default_config(UINT32_C(0x40000001));
+    config.random = next_integer;
+    config.max_height = 4;
+    config.p = 0.25;
+    SkipList *list = skip_list_create_with_config(&config);
+    assert(list != NULL);
+    assert(skip_list_insert(list, 1) == SKIP_LIST_INSERTED);
+    assert(skip_list_stats(list).height == 1);
+    skip_list_destroy(list);
+
+    config.p = 0.5;
+    config.height = skip_list_geometric_height;
+    list = skip_list_create_with_config(&config);
+    assert(list != NULL);
+    assert(skip_list_insert(list, 1) == SKIP_LIST_INSERTED);
+    assert(skip_list_stats(list).height == 4);
+    skip_list_destroy(list);
+}
+
+static void test_invalid_config(void)
+{
+    SkipListConfig config = skip_list_default_config(1);
+    assert(skip_list_create_with_config(NULL) == NULL);
+    config.max_height = 0;
+    assert(skip_list_create_with_config(&config) == NULL);
+    config.max_height = SKIP_LIST_MAX_HEIGHT + 1;
+    assert(skip_list_create_with_config(&config) == NULL);
+    config.max_height = 1;
+    config.p = NAN;
+    assert(skip_list_create_with_config(&config) == NULL);
+    config.p = 1.1;
+    assert(skip_list_create_with_config(&config) == NULL);
+    config.p = 0.5;
+    config.random = NULL;
+    assert(skip_list_create_with_config(&config) == NULL);
+    config = skip_list_default_config(1);
+    config.height = NULL;
+    assert(skip_list_create_with_config(&config) == NULL);
+}
+
 int main(void)
 {
     test_empty_and_singleton();
     test_boundaries();
-    test_mixed_operations(1);
-    test_mixed_operations(2026);
+    test_default_layout();
+    test_policies();
+    test_probability();
+    test_invalid_config();
+    test_invalid_height();
+    test_mixed_operations(skip_list_default_config(1));
+    SkipListConfig config = skip_list_default_config(2026);
+    test_mixed_operations(config);
+    config.p = 0.25;
+    test_mixed_operations(config);
+    config.max_height = 1;
+    test_mixed_operations(config);
     puts("All skip list tests passed.");
     return 0;
 }

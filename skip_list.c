@@ -2,8 +2,6 @@
 
 #include <stdlib.h>
 
-enum { MAX_HEIGHT = 32 };
-
 typedef struct Node {
     int key;
     struct Node *next[];
@@ -12,6 +10,7 @@ typedef struct Node {
 struct SkipList {
     Node *head;
     int height;
+    SkipListConfig config;
     uint32_t random_state;
 };
 
@@ -24,39 +23,95 @@ static Node *allocate_node(int key, int height)
     return node;
 }
 
-SkipList *skip_list_create(uint32_t seed)
+static uint32_t xorshift32(uint32_t *state)
 {
-    SkipList *list = malloc(sizeof(*list));
-    if (list == NULL) {
-        return NULL;
-    }
-    list->head = allocate_node(0, MAX_HEIGHT);
-    if (list->head == NULL) {
-        free(list);
-        return NULL;
-    }
-    for (int level = 0; level < MAX_HEIGHT; ++level) {
-        list->head->next[level] = NULL;
-    }
-    list->height = 1;
-    list->random_state = seed == 0 ? 1 : seed;
-    return list;
-}
-
-static int random_height(SkipList *list)
-{
-    uint32_t bits = list->random_state;
+    uint32_t bits = *state == 0 ? 1 : *state;
     bits ^= bits << 13;
     bits ^= bits >> 17;
     bits ^= bits << 5;
-    list->random_state = bits;
+    *state = bits;
+    return bits;
+}
 
+int skip_list_geometric_height(int key, const SkipListConfig *config, uint32_t *state)
+{
+    (void)key;
     int height = 1;
-    while (height < MAX_HEIGHT && (bits & 1u) == 0) {
+    double threshold = config->p * ((double)UINT32_MAX + 1.0);
+    while (height < config->max_height && config->random(state) < threshold) {
+        ++height;
+    }
+    return height;
+}
+
+static int default_height(int key, const SkipListConfig *config, uint32_t *state)
+{
+    if (config->p != 0.5) {
+        return skip_list_geometric_height(key, config, state);
+    }
+    uint32_t bits = config->random(state);
+    int height = 1;
+    while (height < config->max_height && (bits & 1u) == 0) {
         ++height;
         bits >>= 1;
     }
     return height;
+}
+
+SkipListConfig skip_list_default_config(uint32_t seed)
+{
+    return (SkipListConfig){
+        .seed = seed,
+        .max_height = SKIP_LIST_MAX_HEIGHT,
+        .p = 0.5,
+        .random = xorshift32,
+        .height = default_height,
+    };
+}
+
+SkipList *skip_list_create(uint32_t seed)
+{
+    SkipListConfig config = skip_list_default_config(seed);
+    return skip_list_create_with_config(&config);
+}
+
+SkipList *skip_list_create_with_config(const SkipListConfig *config)
+{
+    if (config == NULL || config->max_height < 1 ||
+        config->max_height > SKIP_LIST_MAX_HEIGHT ||
+        !(config->p >= 0 && config->p <= 1) ||
+        config->random == NULL || config->height == NULL) {
+        return NULL;
+    }
+    SkipList *list = malloc(sizeof(*list));
+    if (list == NULL) {
+        return NULL;
+    }
+    list->head = allocate_node(0, config->max_height);
+    if (list->head == NULL) {
+        free(list);
+        return NULL;
+    }
+    for (int level = 0; level < config->max_height; ++level) {
+        list->head->next[level] = NULL;
+    }
+    list->height = 1;
+    list->config = *config;
+    list->random_state = config->seed;
+    return list;
+}
+
+SkipListStats skip_list_stats(const SkipList *list)
+{
+    SkipListStats stats = {.height = list->height};
+    for (int level = 0; level < list->height; ++level) {
+        const Node *node = list->head->next[level];
+        while (node != NULL) {
+            ++stats.level_sizes[level];
+            node = node->next[level];
+        }
+    }
+    return stats;
 }
 
 static Node *lower_bound(const SkipList *list, int target, Node **predecessors)
@@ -83,17 +138,22 @@ bool skip_list_contains(const SkipList *list, int key)
 
 SkipListInsertResult skip_list_insert(SkipList *list, int key)
 {
-    Node *predecessors[MAX_HEIGHT];
+    Node *predecessors[SKIP_LIST_MAX_HEIGHT];
     Node *candidate = lower_bound(list, key, predecessors);
     if (candidate != NULL && candidate->key == key) {
         return SKIP_LIST_EXISTS;
     }
 
-    int height = random_height(list);
+    uint32_t state = list->random_state;
+    int height = list->config.height(key, &list->config, &state);
+    if (height < 1 || height > list->config.max_height) {
+        return SKIP_LIST_INVALID_HEIGHT;
+    }
     Node *node = allocate_node(key, height);
     if (node == NULL) {
         return SKIP_LIST_NO_MEMORY;
     }
+    list->random_state = state;
     for (int level = list->height; level < height; ++level) {
         predecessors[level] = list->head;
     }
@@ -109,7 +169,7 @@ SkipListInsertResult skip_list_insert(SkipList *list, int key)
 
 bool skip_list_delete(SkipList *list, int key)
 {
-    Node *predecessors[MAX_HEIGHT];
+    Node *predecessors[SKIP_LIST_MAX_HEIGHT];
     Node *node = lower_bound(list, key, predecessors);
     if (node == NULL || node->key != key) {
         return false;

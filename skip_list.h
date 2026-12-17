@@ -2,24 +2,47 @@
 #define SKIP_LIST_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct SkipList SkipList;
+typedef struct SkipListConfig SkipListConfig;
+
+enum { SKIP_LIST_MAX_HEIGHT = 32 };
+
+typedef uint32_t (*SkipListRandom)(uint32_t *state);
+typedef int (*SkipListHeight)(int key, const SkipListConfig *config, uint32_t *state);
+
+struct SkipListConfig {
+    uint32_t seed;
+    int max_height;
+    double p;
+    SkipListRandom random;
+    SkipListHeight height;
+};
+
+typedef struct {
+    int height;
+    size_t level_sizes[SKIP_LIST_MAX_HEIGHT];
+} SkipListStats;
 
 typedef enum {
     SKIP_LIST_INSERTED,
     SKIP_LIST_EXISTS,
-    SKIP_LIST_NO_MEMORY
+    SKIP_LIST_NO_MEMORY,
+    SKIP_LIST_INVALID_HEIGHT
 } SkipListInsertResult;
 
+SkipListConfig skip_list_default_config(uint32_t seed);
+int skip_list_geometric_height(int key, const SkipListConfig *config, uint32_t *state);
 
 SkipList *skip_list_create(uint32_t seed);
+SkipList *skip_list_create_with_config(const SkipListConfig *config);
+void skip_list_destroy(SkipList *list);
 
 bool skip_list_contains(const SkipList *list, int key);
 SkipListInsertResult skip_list_insert(SkipList *list, int key);
-
 bool skip_list_delete(SkipList *list, int key);
-
-void skip_list_destroy(SkipList *list);
+SkipListStats skip_list_stats(const SkipList *list);
 
 #endif
