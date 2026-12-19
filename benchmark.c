@@ -8,13 +8,18 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef BENCHMARK_VARIANT
+#define BENCHMARK_VARIANT "geometric"
+#endif
+
 static void usage(FILE *out)
 {
-    fprintf(out, "Usage: benchmark [-n N] [-p P] [-h MAX_HEIGHT] [-s SEED] [--keys K1 K2 ...]\n"
+    fprintf(out, "Usage: benchmark [-n N] [-p P] [-h MAX_HEIGHT] [-s SEED] [--order-stats] [--keys K1 K2 ...]\n"
                  "  -n, --n           number of keys (default 100000)\n"
                  "  -p, --p           probability in [0,1] (default runs 0.25, 0.5, 0.75)\n"
                  "  -h, --max-height  height limit 1..%d (default %d)\n"
                  "  -s, --seed        unsigned 32-bit skip list seed (default 42)\n"
+                 "  --order-stats     time rank, select and range count on up to 1000 keys\n"
                  "  --keys            distinct int keys in insertion order, must come last\n",
             SKIP_LIST_MAX_HEIGHT, SKIP_LIST_MAX_HEIGHT);
 }
@@ -56,8 +61,8 @@ static double elapsed_ms(clock_t start)
     return 1000.0 * (clock() - start) / CLOCKS_PER_SEC;
 }
 
-static bool run_experiment(const char *name, const SkipListConfig *config,
-                           const int *keys, const int *queries, size_t count)
+static bool run_experiment(const SkipListConfig *config, const int *keys,
+                           const int *queries, size_t count, bool order_stats)
 {
     SkipList *list = skip_list_create_with_config(config);
     if (list == NULL) {
@@ -86,6 +91,37 @@ static bool run_experiment(const char *name, const SkipListConfig *config,
         links += stats.level_sizes[level];
     }
 
+    enum { SAMPLE_LIMIT = 1000 };
+    size_t samples = count < SAMPLE_LIMIT ? count : SAMPLE_LIMIT;
+    double rank_ms = 0, select_ms = 0, range_ms = 0;
+    if (order_stats) {
+        size_t ranks[SAMPLE_LIMIT];
+        start = clock();
+        for (size_t i = 0; i < samples; ++i) {
+            ranks[i] = skip_list_rank(list, queries[i]);
+        }
+        rank_ms = elapsed_ms(start);
+
+        start = clock();
+        for (size_t i = 0; i < samples; ++i) {
+            int key;
+            if (!skip_list_select(list, ranks[i], &key) || key != queries[i]) {
+                skip_list_destroy(list);
+                return false;
+            }
+        }
+        select_ms = elapsed_ms(start);
+
+        start = clock();
+        for (size_t i = 0; i < samples; ++i) {
+            if (skip_list_range_count(list, queries[i], INT_MAX) != count - ranks[i]) {
+                skip_list_destroy(list);
+                return false;
+            }
+        }
+        range_ms = elapsed_ms(start);
+    }
+
     start = clock();
     size_t removed = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -96,15 +132,20 @@ static bool run_experiment(const char *name, const SkipListConfig *config,
     if (hits != count || removed != count || stats.level_sizes[0] != count) {
         return false;
     }
-    printf("%s,%zu,%" PRIu32 ",%.15g,%d,%d,%.4f,%.3f,%.3f,%.3f\n",
-           name, count, config->seed, config->p, config->max_height,
+    printf("%s,%zu,%" PRIu32 ",%.15g,%d,%d,%.4f,%.3f,%.3f,%.3f",
+           BENCHMARK_VARIANT, count, config->seed, config->p, config->max_height,
            stats.height, (double)links / count, insert_ms, search_ms, delete_ms);
+    if (order_stats) {
+        printf(",%zu,%.3f,%.3f,%.3f", samples, rank_ms, select_ms, range_ms);
+    }
+    putchar('\n');
     return true;
 }
 
 int main(int argc, char **argv)
 {
     size_t count = 0;
+    bool order_stats = false;
     char **input = NULL;
     double probabilities[] = {0.25, 0.5, 0.75};
     size_t runs = sizeof(probabilities) / sizeof(probabilities[0]);
@@ -116,6 +157,10 @@ int main(int argc, char **argv)
         if (strcmp(option, "--help") == 0) {
             usage(stdout);
             return EXIT_SUCCESS;
+        }
+        if (strcmp(option, "--order-stats") == 0) {
+            order_stats = true;
+            continue;
         }
         if (++i == argc) {
             usage(stderr);
@@ -194,10 +239,11 @@ int main(int argc, char **argv)
     }
     shuffle(queries, count, 67890);
 
-    puts("variant,n,seed,p,max_height,height,mean_height,insert_ms,search_ms,delete_ms");
+    printf("variant,n,seed,p,max_height,height,mean_height,insert_ms,search_ms,delete_ms");
+    puts(order_stats ? ",samples,rank_ms,select_ms,range_count_ms" : "");
     for (size_t i = 0; i < runs; ++i) {
         config.p = probabilities[i];
-        if (!run_experiment("geometric", &config, keys, queries, count)) {
+        if (!run_experiment(&config, keys, queries, count, order_stats)) {
             fprintf(stderr, "Experiment failed for p=%g\n", config.p);
             goto cleanup;
         }

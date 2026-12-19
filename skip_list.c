@@ -23,64 +23,9 @@ static Node *allocate_node(int key, int height)
     return node;
 }
 
-static uint32_t xorshift32(uint32_t *state)
-{
-    uint32_t bits = *state == 0 ? 1 : *state;
-    bits ^= bits << 13;
-    bits ^= bits >> 17;
-    bits ^= bits << 5;
-    *state = bits;
-    return bits;
-}
-
-int skip_list_geometric_height(int key, const SkipListConfig *config, uint32_t *state)
-{
-    (void)key;
-    int height = 1;
-    double threshold = config->p * ((double)UINT32_MAX + 1.0);
-    while (height < config->max_height && config->random(state) < threshold) {
-        ++height;
-    }
-    return height;
-}
-
-static int default_height(int key, const SkipListConfig *config, uint32_t *state)
-{
-    if (config->p != 0.5) {
-        return skip_list_geometric_height(key, config, state);
-    }
-    uint32_t bits = config->random(state);
-    int height = 1;
-    while (height < config->max_height && (bits & 1u) == 0) {
-        ++height;
-        bits >>= 1;
-    }
-    return height;
-}
-
-SkipListConfig skip_list_default_config(uint32_t seed)
-{
-    return (SkipListConfig){
-        .seed = seed,
-        .max_height = SKIP_LIST_MAX_HEIGHT,
-        .p = 0.5,
-        .random = xorshift32,
-        .height = default_height,
-    };
-}
-
-SkipList *skip_list_create(uint32_t seed)
-{
-    SkipListConfig config = skip_list_default_config(seed);
-    return skip_list_create_with_config(&config);
-}
-
 SkipList *skip_list_create_with_config(const SkipListConfig *config)
 {
-    if (config == NULL || config->max_height < 1 ||
-        config->max_height > SKIP_LIST_MAX_HEIGHT ||
-        !(config->p >= 0 && config->p <= 1) ||
-        config->random == NULL || config->height == NULL) {
+    if (!skip_list_config_valid(config)) {
         return NULL;
     }
     SkipList *list = malloc(sizeof(*list));
@@ -134,6 +79,42 @@ bool skip_list_contains(const SkipList *list, int key)
 {
     const Node *candidate = lower_bound(list, key, NULL);
     return candidate != NULL && candidate->key == key;
+}
+
+size_t skip_list_rank(const SkipList *list, int key)
+{
+    size_t rank = 0;
+    const Node *node = list->head->next[0];
+    while (node != NULL && node->key < key) {
+        ++rank;
+        node = node->next[0];
+    }
+    return rank;
+}
+
+bool skip_list_select(const SkipList *list, size_t index, int *key)
+{
+    const Node *node = list->head->next[0];
+    while (node != NULL && index > 0) {
+        node = node->next[0];
+        --index;
+    }
+    if (node == NULL || key == NULL) {
+        return false;
+    }
+    *key = node->key;
+    return true;
+}
+
+size_t skip_list_range_count(const SkipList *list, int low, int high)
+{
+    size_t count = 0;
+    const Node *node = lower_bound(list, low, NULL);
+    while (node != NULL && node->key <= high) {
+        ++count;
+        node = node->next[0];
+    }
+    return count;
 }
 
 SkipListInsertResult skip_list_insert(SkipList *list, int key)

@@ -7,16 +7,18 @@
 安装 Make 和支持 C11 的编译器后，在项目根目录运行以下命令。
 
 ```sh
-make test          # 运行正确性测试
-make sanitize      # 检查内存访问错误和未定义行为
-make -s benchmark  # 运行默认性能测试，以 CSV 格式输出结果
+make test               # 两种跳表共用同一套正确性测试
+make sanitize           # 检查内存访问错误和未定义行为
+make -s benchmark       # 普通版（CSV 中标为 geometric）
+make -s benchmark-span  # Span 版（CSV 中标为 span）
 ```
 
 ## 自定义性能测试
 
 ```sh
-make build/benchmark
-./build/benchmark -n 100000 -p 0.3 -h 24 -s 42 > results.csv
+make build/benchmark build/benchmark_span
+./build/benchmark      -n 10000 -p 0.3 -h 24 -s 42 --order-stats
+./build/benchmark_span -n 10000 -p 0.3 -h 24 -s 42 --order-stats
 ./build/benchmark -p 0.5 --keys 10 -3 42 7
 ```
 
@@ -29,6 +31,14 @@ make build/benchmark
 
 默认将 0 到 `n - 1` 的整数打乱后插入。要指定插入顺序，在命令末尾加上 `--keys`，然后依次列出互不重复的整数。程序会自动计算键的数量。如果同时指定 `-n`，它必须与实际数量一致。
 
-CSV 每行记录一组实验的参数、跳表实际层高、节点平均高度，以及插入、查找和删除三个阶段各自的 CPU 总耗时（毫秒）。
+CSV 每行记录参数、实际层高、节点平均高度和插入、查找、删除的 CPU 总耗时（毫秒）。加上 `--order-stats` 后，还会对同一批最多 1000 个查询键测量排名、按排名查找和区间计数，输出样本数和各项总耗时。
+
+## 两种实现
+
+编译时将 `skip_list_config.c` 与 `skip_list.c`（普通版）或 `span_skip_list.c`（Span 版）一起链接。两版共用接口和层高策略。普通版沿底层链表计数，Span 版在每条前向链接上记录跨过的底层步数。
+
+- `skip_list_rank(list, x)` 返回严格小于 `x` 的键数，适用于不存在的键。
+- `skip_list_select(list, i, &key)` 取从 0 开始的第 `i` 项，越界返回 `false`。
+- `skip_list_range_count(list, low, high)` 统计闭区间内的键数，左端大于右端时返回 0。
 
 [C 语言接口](skip_list.h) · [实现说明](Implementation.md)

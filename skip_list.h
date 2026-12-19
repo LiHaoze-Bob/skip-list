@@ -34,6 +34,7 @@ typedef enum {
 } SkipListInsertResult;
 
 SkipListConfig skip_list_default_config(uint32_t seed);
+bool skip_list_config_valid(const SkipListConfig *config);
 int skip_list_geometric_height(int key, const SkipListConfig *config, uint32_t *state);
 
 SkipList *skip_list_create(uint32_t seed);
@@ -44,5 +45,8 @@ bool skip_list_contains(const SkipList *list, int key);
 SkipListInsertResult skip_list_insert(SkipList *list, int key);
 bool skip_list_delete(SkipList *list, int key);
 SkipListStats skip_list_stats(const SkipList *list);
+size_t skip_list_rank(const SkipList *list, int key);
+bool skip_list_select(const SkipList *list, size_t index, int *key);
+size_t skip_list_range_count(const SkipList *list, int low, int high);
 
 #endif

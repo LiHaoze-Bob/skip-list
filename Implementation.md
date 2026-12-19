@@ -54,6 +54,16 @@ Deletion uses the same predecessor array. If the bottom-level candidate is absen
 
 The list owns the head and every data node. To destroy the list, `skip_list_destroy` follows level 0 from the head, saving each successor before freeing the current node. This visits every allocation in the chain exactly once, even when several upper-level links refer to the same node. The function then frees the list object.
 
+### Span variant
+
+The baseline and Span implementations link against the same configuration code and expose the same API. The baseline counts along level 0. In the Span variant, a link records the number of level-0 steps to its destination. A null link stores the number of remaining keys after its source.
+
+During insertion the search records each predecessor and its distance from the head. If a link of span *s* crosses the insertion point and its source is *d* bottom-level steps behind the bottom predecessor, inserting a node on this level splits the link into spans *d* + 1 and *s* − *d*. Higher links that cross the insertion point gain one step. Deletion merges the incoming and outgoing spans where the node occurs and subtracts one from every affected level.
+
+Rank counts keys strictly below the target by summing spans along the search path. Selection skips links while their spans fit within the remaining zero-based index. An inclusive range count subtracts the number of keys below the lower bound from the number at or below the upper bound. These queries take expected logarithmic time under the usual random-height model with a sufficient height cap.
+
+Both benchmarks accept `--order-stats`. For up to 1,000 shuffled query keys *x*, they time rank, selection at the resulting rank and the count in [*x*, `INT_MAX`]. Each time is the total CPU time for that phase in milliseconds.
+
 ### Verification
 
 `make test` checks empty lists, duplicate insertion, missing keys, integer limits, deletion of a full-height node and reuse after the last deletion. It also tests custom callbacks and rejects invalid configurations and heights. A comparison against a boolean membership array replays 10,000 mixed operations for each of four configurations, including a single-level list.

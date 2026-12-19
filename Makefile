@@ -1,25 +1,38 @@
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic
 SANITIZERS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+COMMON = skip_list_config.c skip_list.h
+BASELINE = skip_list.c $(COMMON)
+SPAN = span_skip_list.c $(COMMON)
 
-.PHONY: test sanitize benchmark
+.PHONY: test sanitize benchmark benchmark-span
 
-test: build/test_skip_list
+test: build/test_skip_list build/test_span_skip_list
 	./build/test_skip_list
+	./build/test_span_skip_list
 
-sanitize: build/test_skip_list_sanitize
+sanitize: build/test_skip_list_sanitize build/test_span_skip_list_sanitize
 	./build/test_skip_list_sanitize
+	./build/test_span_skip_list_sanitize
 
 benchmark: build/benchmark
 	./build/benchmark
 
-build/benchmark: skip_list.c benchmark.c skip_list.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) skip_list.c benchmark.c $(LDFLAGS) -o $@
+benchmark-span: build/benchmark_span
+	./build/benchmark_span
 
-build/test_skip_list: skip_list.c test_skip_list.c skip_list.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) skip_list.c test_skip_list.c $(LDFLAGS) -o $@
+build/benchmark: $(BASELINE) benchmark.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
 
-build/test_skip_list_sanitize: skip_list.c test_skip_list.c skip_list.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SANITIZERS) skip_list.c test_skip_list.c $(LDFLAGS) -o $@
+build/benchmark_span: $(SPAN) benchmark.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DBENCHMARK_VARIANT='"span"' $(filter %.c,$^) $(LDFLAGS) -o $@
+
+build/test_skip_list build/test_skip_list_sanitize: $(BASELINE) test_skip_list.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(TEST_FLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
+
+build/test_span_skip_list build/test_span_skip_list_sanitize: $(SPAN) test_skip_list.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(TEST_FLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
+
+build/test_skip_list_sanitize build/test_span_skip_list_sanitize: TEST_FLAGS = $(SANITIZERS)
 
 build:
 	mkdir -p $@

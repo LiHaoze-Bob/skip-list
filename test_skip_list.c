@@ -49,6 +49,52 @@ static void test_boundaries(void)
     skip_list_destroy(list);
 }
 
+static void test_order_statistics(void)
+{
+    SkipList *list = skip_list_create(UINT32_C(0x88004000));
+    assert(list != NULL);
+    int key;
+    assert(!skip_list_select(list, 0, &key));
+    assert(skip_list_rank(list, INT_MAX) == 0);
+    assert(skip_list_range_count(list, INT_MIN, INT_MAX) == 0);
+
+    const int keys[] = {0, INT_MAX, -8, INT_MIN, 13};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        assert(skip_list_insert(list, keys[i]) == SKIP_LIST_INSERTED);
+    }
+    assert(skip_list_rank(list, INT_MIN) == 0);
+    assert(skip_list_rank(list, -7) == 2);
+    assert(skip_list_rank(list, INT_MAX) == 4);
+    assert(skip_list_select(list, 0, &key) && key == INT_MIN);
+    assert(skip_list_select(list, 4, &key) && key == INT_MAX);
+    assert(!skip_list_select(list, 5, &key));
+    assert(!skip_list_select(list, SIZE_MAX, &key));
+    assert(!skip_list_select(list, 0, NULL));
+    assert(skip_list_range_count(list, INT_MIN, INT_MAX) == 5);
+    assert(skip_list_range_count(list, 13, 13) == 1);
+    assert(skip_list_range_count(list, 1, 12) == 0);
+    assert(skip_list_range_count(list, 13, -8) == 0);
+    assert(skip_list_delete(list, 0));
+    assert(skip_list_range_count(list, -8, 13) == 2);
+    assert(skip_list_select(list, 2, &key) && key == 13);
+    skip_list_destroy(list);
+}
+
+static void check_order(const SkipList *list, const bool *present, int count)
+{
+    size_t rank = 0;
+    int selected;
+    for (int key = 0; key < count; ++key) {
+        assert(skip_list_rank(list, key) == rank);
+        if (present[key]) {
+            assert(skip_list_select(list, rank, &selected) && selected == key);
+            ++rank;
+        }
+        assert(skip_list_range_count(list, 0, key) == rank);
+    }
+    assert(!skip_list_select(list, rank, &selected));
+}
+
 static void test_mixed_operations(SkipListConfig config)
 {
     enum { KEY_COUNT = 257 };
@@ -72,7 +118,11 @@ static void test_mixed_operations(SkipListConfig config)
         default:
             assert(skip_list_contains(list, key) == present[key]);
         }
+        if (step % 250 == 0) {
+            check_order(list, present, KEY_COUNT);
+        }
     }
+    check_order(list, present, KEY_COUNT);
     for (int key = 0; key < KEY_COUNT; ++key) {
         assert(skip_list_contains(list, key) == present[key]);
         assert(skip_list_delete(list, key) == present[key]);
@@ -197,6 +247,7 @@ int main(void)
 {
     test_empty_and_singleton();
     test_boundaries();
+    test_order_statistics();
     test_default_layout();
     test_policies();
     test_probability();
