@@ -68,6 +68,9 @@ static Node *lower_bound(const SkipList *list, int target, Node **predecessors)
             current = next;
             next = current->next[level];
         }
+        if (predecessors == NULL && next != NULL && next->key == target) {
+            return next;
+        }
         if (predecessors != NULL) {
             predecessors[level] = current;
         }

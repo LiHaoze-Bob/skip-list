@@ -222,6 +222,39 @@ static void test_probability(void)
     skip_list_destroy(list);
 }
 
+static double predict_hot(int key, const void *context)
+{
+    if (key == *(const int *)context) {
+        return 0.5;
+    }
+    return key < 0 ? NAN : 0;
+}
+
+static void test_learned(void)
+{
+    int hot = 7;
+    SkipListConfig config = skip_list_default_config(42);
+    config.height = skip_list_learned_height;
+    assert(!skip_list_create_with_config(&config));
+    config.prediction = (SkipListPrediction){16, predict_hot, &hot};
+    config.p = 0;
+    SkipList *list = skip_list_create_with_config(&config);
+    assert(list);
+    assert(skip_list_insert(list, -1) == SKIP_LIST_INSERTED);
+    assert(skip_list_insert(list, 4) == SKIP_LIST_INSERTED);
+    assert(skip_list_insert(list, hot) == SKIP_LIST_INSERTED);
+    assert(skip_list_insert(list, hot) == SKIP_LIST_EXISTS);
+    SkipListStats stats = skip_list_stats(list);
+    assert(stats.height == 5 && stats.level_sizes[1] == 1);
+    assert(skip_list_contains(list, hot) && skip_list_rank(list, hot) == 2);
+    assert(skip_list_delete(list, hot) && skip_list_stats(list).height == 1);
+    assert(skip_list_insert(list, hot) == SKIP_LIST_INSERTED);
+    skip_list_destroy(list);
+    config.max_height = 3;
+    config.p = 0.5;
+    test_mixed_operations(config);
+}
+
 static void test_invalid_config(void)
 {
     SkipListConfig config = skip_list_default_config(1);
@@ -253,6 +286,7 @@ int main(void)
     test_probability();
     test_invalid_config();
     test_invalid_height();
+    test_learned();
     test_mixed_operations(skip_list_default_config(1));
     SkipListConfig config = skip_list_default_config(2026);
     test_mixed_operations(config);

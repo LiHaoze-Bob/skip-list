@@ -98,6 +98,9 @@ static Node *lower_bound(const SkipList *list, int key, PathEntry *path, size_t 
             node = link->next;
             link = &node->levels[level];
         }
+        if (!path && !rank && link->next && link->next->key == key) {
+            return link->next;
+        }
         if (path != NULL) {
             path[level] = (PathEntry){link, passed};
         }

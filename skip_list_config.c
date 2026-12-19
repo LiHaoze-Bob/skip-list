@@ -21,6 +21,21 @@ int skip_list_geometric_height(int key, const SkipListConfig *config, uint32_t *
     return height;
 }
 
+int skip_list_learned_height(int key, const SkipListConfig *config, uint32_t *state)
+{
+    const SkipListPrediction *model = &config->prediction;
+    double frequency = model->frequency(key, model->context);
+    int height = skip_list_geometric_height(key, config, state);
+    if (frequency > 0 && frequency <= 1) {
+        double weight = frequency * model->population;
+        while (weight >= 1 && height < config->max_height) {
+            ++height;
+            weight *= 0.5;
+        }
+    }
+    return height;
+}
+
 static int default_height(int key, const SkipListConfig *config, uint32_t *state)
 {
     if (config->p != 0.5) {
@@ -57,5 +72,7 @@ bool skip_list_config_valid(const SkipListConfig *config)
     return config != NULL && config->max_height >= 1 &&
            config->max_height <= SKIP_LIST_MAX_HEIGHT &&
            config->p >= 0 && config->p <= 1 &&
-           config->random != NULL && config->height != NULL;
+           config->random != NULL && config->height != NULL &&
+           (config->height != skip_list_learned_height ||
+            (config->prediction.population > 0 && config->prediction.frequency != NULL));
 }
