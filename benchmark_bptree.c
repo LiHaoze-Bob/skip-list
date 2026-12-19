@@ -1,4 +1,5 @@
 #include "bptree.h"
+#include "benchmark_history.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -34,9 +35,15 @@ static double ns_per_op(clock_t start, size_t n)
 
 static bool measure(BPTBackend backend, size_t order, uint32_t seed, size_t n,
                     const int *insert, const int *query, const int *remove_keys,
-                    BPTStats *reference)
+                    BPTStats *reference, const QueryHistory *history)
 {
-    BPTree *tree = bpt_create(order, backend, seed);
+    BPTree *tree;
+    if (history) {
+        SkipListPrediction prediction = {n, historical_frequency, history};
+        tree = bpt_create_learned(order, seed, prediction);
+    } else {
+        tree = bpt_create(order, backend, seed);
+    }
     if (!tree) {
         return false;
     }
@@ -89,7 +96,8 @@ static bool measure(BPTBackend backend, size_t order, uint32_t seed, size_t n,
     }
     *reference = final;
     printf("%s,%zu,%zu,%" PRIu32 ",%zu,%zu,%zu,%zu,%.2f,%.2f,%.2f,%.2f\n",
-           names[backend], n, order, seed, built.height, final.splits, final.borrows,
+           history ? "skip_list_learned" : names[backend], n, order, seed,
+           built.height, final.splits, final.borrows,
            final.merges, insert_ns, hit_ns, miss_ns, delete_ns);
     return true;
 }
@@ -104,7 +112,8 @@ static bool parse(const char *arg, intmax_t min, intmax_t max, intmax_t *value)
 
 static void usage(FILE *out)
 {
-    fputs("Usage: benchmark_bptree [-n keys] [-m order] [-r repeats] [-s seed]\n"
+    fputs("Usage: benchmark_bptree [-n keys] [-m order] [-r repeats] [-s seed] [--learned]\n"
+          "  --learned compares ordinary and learned skip list nodes on hot queries.\n"
           "Defaults: 30000 keys, orders 16/128/1024/4096, 3 repeats, seed 42.\n", out);
 }
 
@@ -114,12 +123,17 @@ int main(int argc, char **argv)
     size_t count = sizeof(orders) / sizeof(orders[0]);
     uint32_t initial = 42;
     int repeats = 3;
+    bool learned = false;
     for (int i = 1; i < argc; ++i) {
         const char *option = argv[i];
         intmax_t value;
         if (!strcmp(option, "--help")) {
             usage(stdout);
             return EXIT_SUCCESS;
+        }
+        if (!strcmp(option, "--learned")) {
+            learned = true;
+            continue;
         }
         if (++i >= argc) {
             usage(stderr);
@@ -159,18 +173,28 @@ int main(int argc, char **argv)
         shuffle(insert, n, &state);
         shuffle(query, n, &state);
         shuffle(remove_keys, n, &state);
+        QueryHistory history = {0};
+        if (learned && !prepare_queries(&history, query, n, state)) {
+            free(insert);
+            return EXIT_FAILURE;
+        }
+        int variants = learned ? 2 : BACKENDS;
         for (size_t m = 0; m < count; ++m) {
             BPTStats reference = {0};
-            for (int b = 0; b < BACKENDS; ++b) {
-                BPTBackend backend = (b + r % BACKENDS) % BACKENDS;
-                if (!measure(backend, orders[m], seed, n, insert, query, remove_keys, &reference)) {
+            for (int b = 0; b < variants; ++b) {
+                int index = (b + r % variants) % variants;
+                BPTBackend backend = learned ? BPT_SKIP_LIST : (BPTBackend)index;
+                const QueryHistory *model = learned && index == 1 ? &history : NULL;
+                if (!measure(backend, orders[m], seed, n, insert, query, remove_keys, &reference, model)) {
                     fprintf(stderr, "Benchmark failed: %s, order %zu, seed %" PRIu32 "\n",
-                            names[backend], orders[m], seed);
+                            model ? "skip_list_learned" : names[backend], orders[m], seed);
+                    free(history.entries);
                     free(insert);
                     return EXIT_FAILURE;
                 }
             }
         }
+        free(history.entries);
     }
     free(insert);
     return EXIT_SUCCESS;

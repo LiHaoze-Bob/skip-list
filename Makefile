@@ -3,6 +3,7 @@ SANITIZERS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sa
 COMMON = skip_list_config.c skip_list.h
 BASELINE = skip_list.c $(COMMON)
 SPAN = span_skip_list.c $(COMMON)
+HISTORY = benchmark_history.c benchmark_history.h
 
 .PHONY: test sanitize benchmark benchmark-span
 
@@ -20,10 +21,10 @@ benchmark: build/benchmark
 benchmark-span: build/benchmark_span
 	./build/benchmark_span
 
-build/benchmark: $(BASELINE) benchmark.c | build
+build/benchmark: $(BASELINE) benchmark.c $(HISTORY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
 
-build/benchmark_span: $(SPAN) benchmark.c | build
+build/benchmark_span: $(SPAN) benchmark.c $(HISTORY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DBENCHMARK_VARIANT='"span"' $(filter %.c,$^) $(LDFLAGS) -o $@
 
 build/test_skip_list build/test_skip_list_sanitize: $(BASELINE) test_skip_list.c | build
@@ -51,7 +52,7 @@ sanitize-bptree: build/test_bptree_sanitize
 benchmark-bptree: build/benchmark_bptree
 	./build/benchmark_bptree
 
-build/benchmark_bptree: benchmark_bptree.c
+build/benchmark_bptree: benchmark_bptree.c $(HISTORY)
 build/test_bptree build/test_bptree_sanitize: test_bptree.c
 build/test_bptree_sanitize: TEST_FLAGS = $(SANITIZERS)
 build/benchmark_bptree build/test_bptree build/test_bptree_sanitize: bptree.c bptree.h $(BASELINE) | build

@@ -1,4 +1,5 @@
 #include "skip_list.h"
+#include "benchmark_history.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -14,11 +15,12 @@
 
 static void usage(FILE *out)
 {
-    fprintf(out, "Usage: benchmark [-n N] [-p P] [-h MAX_HEIGHT] [-s SEED] [--order-stats] [--keys K1 K2 ...]\n"
+    fprintf(out, "Usage: benchmark [-n N] [-p P] [-h MAX_HEIGHT] [-s SEED] [--learned] [--order-stats] [--keys K1 K2 ...]\n"
                  "  -n, --n           number of keys (default 100000)\n"
                  "  -p, --p           probability in [0,1] (default runs 0.25, 0.5, 0.75)\n"
                  "  -h, --max-height  height limit 1..%d (default %d)\n"
                  "  -s, --seed        unsigned 32-bit skip list seed (default 42)\n"
+                 "  --learned         compare random and frequency-guided towers on hot queries\n"
                  "  --order-stats     time rank, select and range count on up to 1000 keys\n"
                  "  --keys            distinct int keys in insertion order, must come last\n",
             SKIP_LIST_MAX_HEIGHT, SKIP_LIST_MAX_HEIGHT);
@@ -133,7 +135,8 @@ static bool run_experiment(const SkipListConfig *config, const int *keys,
         return false;
     }
     printf("%s,%zu,%" PRIu32 ",%.15g,%d,%d,%.4f,%.3f,%.3f,%.3f",
-           BENCHMARK_VARIANT, count, config->seed, config->p, config->max_height,
+           config->height == skip_list_learned_height ? BENCHMARK_VARIANT "_learned" : BENCHMARK_VARIANT,
+           count, config->seed, config->p, config->max_height,
            stats.height, (double)links / count, insert_ms, search_ms, delete_ms);
     if (order_stats) {
         printf(",%zu,%.3f,%.3f,%.3f", samples, rank_ms, select_ms, range_ms);
@@ -146,6 +149,8 @@ int main(int argc, char **argv)
 {
     size_t count = 0;
     bool order_stats = false;
+    bool learned = false;
+    QueryHistory history = {0};
     char **input = NULL;
     double probabilities[] = {0.25, 0.5, 0.75};
     size_t runs = sizeof(probabilities) / sizeof(probabilities[0]);
@@ -160,6 +165,10 @@ int main(int argc, char **argv)
         }
         if (strcmp(option, "--order-stats") == 0) {
             order_stats = true;
+            continue;
+        }
+        if (strcmp(option, "--learned") == 0) {
+            learned = true;
             continue;
         }
         if (++i == argc) {
@@ -238,6 +247,10 @@ int main(int argc, char **argv)
         shuffle(keys, count, 12345);
     }
     shuffle(queries, count, 67890);
+    if (learned && !prepare_queries(&history, queries, count, 98765)) {
+        fputs("Cannot allocate query history.\n", stderr);
+        goto cleanup;
+    }
 
     printf("variant,n,seed,p,max_height,height,mean_height,insert_ms,search_ms,delete_ms");
     puts(order_stats ? ",samples,rank_ms,select_ms,range_count_ms" : "");
@@ -247,10 +260,20 @@ int main(int argc, char **argv)
             fprintf(stderr, "Experiment failed for p=%g\n", config.p);
             goto cleanup;
         }
+        if (learned) {
+            SkipListConfig guided = config;
+            guided.prediction = (SkipListPrediction){count, historical_frequency, &history};
+            guided.height = skip_list_learned_height;
+            if (!run_experiment(&guided, keys, queries, count, order_stats)) {
+                fprintf(stderr, "Learned experiment failed for p=%g\n", config.p);
+                goto cleanup;
+            }
+        }
     }
     status = EXIT_SUCCESS;
 
 cleanup:
+    free(history.entries);
     free(keys);
     free(queries);
     return status;
