@@ -91,8 +91,64 @@ static void test_mixed(BPTBackend backend, size_t order)
     bpt_destroy(tree);
 }
 
+static int predicted[6];
+static size_t calls;
+
+static double record_prediction(int key, const void *context)
+{
+    (void)context;
+    assert(calls < sizeof(predicted) / sizeof(predicted[0]));
+    predicted[calls++] = key;
+    return 0;
+}
+
+static void test_learned_split(void)
+{
+    SkipListPrediction model = {4, record_prediction, NULL};
+    BPTree *tree = bpt_create_learned(3, 42, model);
+    assert(tree);
+    const int keys[] = {10, 40, 20, 30};
+    for (size_t i = 0; i < 4; ++i) {
+        assert(bpt_insert(tree, keys[i]) == BPT_INSERTED);
+        assert(predicted[i] == keys[i]);
+    }
+    assert(calls == 6 && predicted[4] == 30 && predicted[5] == 10);
+    assert(bpt_validate(tree));
+    bpt_destroy(tree);
+}
+
+static double predict(int key, const void *context)
+{
+    return key == *(const int *)context ? 0.75 : 0;
+}
+
+static void test_learned(void)
+{
+    int hot = 123;
+    SkipListPrediction prediction = {512, predict, &hot};
+    assert(!bpt_create_learned(4, 42, (SkipListPrediction){0}));
+    for (size_t order = 3; order <= 8; ++order) {
+        BPTree *tree = bpt_create_learned(order, 42, prediction);
+        assert(tree);
+        for (int i = 0; i < 512; ++i) {
+            assert(bpt_insert(tree, (i * 73) % 512) == BPT_INSERTED);
+            assert(bpt_validate(tree));
+        }
+        assert(bpt_insert(tree, hot) == BPT_EXISTS);
+        for (int i = 0; i < 512; ++i) {
+            assert(bpt_contains(tree, hot) == (i <= hot));
+            assert(bpt_delete(tree, i));
+            assert(bpt_validate(tree));
+        }
+        assert(bpt_stats(tree).height == 1);
+        bpt_destroy(tree);
+    }
+}
+
 int main(void)
 {
+    test_learned_split();
+    test_learned();
     assert(!bpt_create(2, BPT_SKIP_LIST, 42));
     assert(!bpt_create(SIZE_MAX, BPT_ARRAY_LINEAR, 42));
     assert(!bpt_create(4, (BPTBackend)99, 42));

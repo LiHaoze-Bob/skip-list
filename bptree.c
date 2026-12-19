@@ -137,6 +137,7 @@ BPTree *bpt_create(size_t order, BPTBackend backend, uint32_t seed)
                      .config = skip_list_default_config(seed), .stats.height = 1};
     tree->config.max_height = 1;
     if (backend == BPT_SKIP_LIST) {
+        tree->config.height = skip_list_geometric_height;
         for (size_t n = order - 1; n; n >>= 1) {
             ++tree->config.max_height;
         }
@@ -145,6 +146,19 @@ BPTree *bpt_create(size_t order, BPTBackend backend, uint32_t seed)
     if (!tree->root) {
         free(tree);
         return NULL;
+    }
+    return tree;
+}
+
+BPTree *bpt_create_learned(size_t order, uint32_t seed, SkipListPrediction prediction)
+{
+    if (!prediction.population || !prediction.frequency) {
+        return NULL;
+    }
+    BPTree *tree = bpt_create(order, BPT_SKIP_LIST, seed);
+    if (tree) {
+        tree->config.prediction = prediction;
+        tree->config.height = skip_list_learned_height;
     }
     return tree;
 }
@@ -163,7 +177,7 @@ BPTStats bpt_stats(const BPTree *tree)
 }
 
 typedef struct {
-    Entry *left;   /* Last key < target. */
+    Entry *left;   /* Last key < target, omitted on an early exact hit. */
     Entry *right;  /* First key >= target. */
 } Gap;
 
@@ -193,6 +207,9 @@ static Gap locate(const Node *node, int key, Tower **prev)
     for (int level = cur->height - 1; level >= 0; --level) {
         while (cur->next[level] && cur->next[level]->entry.key < key) {
             cur = cur->next[level];
+        }
+        if (!prev && cur->next[level] && cur->next[level]->entry.key == key) {
+            return (Gap){NULL, &cur->next[level]->entry};
         }
         if (prev) {
             prev[level] = cur;
@@ -312,16 +329,32 @@ typedef struct {
     Tower *promotion;
 } Frame;
 
-static bool reserve_entry(BPTree *tree, Tower **out)
+static bool reserve_entry(BPTree *tree, int key, Tower **out)
 {
     *out = NULL;
     if (uses_array(tree->backend)) {
         return true;
     }
     int height = tree->backend == BPT_LINKED_LIST ? 1 :
-        tree->config.height(0, &tree->config, &tree->state);
+        tree->config.height(key, &tree->config, &tree->state);
     *out = new_tower(height);
     return *out != NULL;
+}
+
+/* The new right minimum is the median after inserting the pending entry.
+   Predict it before mutation so allocation failure can still roll back. */
+static int split_minimum(const Node *node, int incoming)
+{
+    size_t keep = (node->count + 1) / 2;
+    Entry *left = first(node);
+    for (size_t i = 1; i < keep; ++i) {
+        left = successor(node, left);
+    }
+    if (incoming < left->key) {
+        return left->key;
+    }
+    int right = successor(node, left)->key;
+    return incoming < right ? incoming : right;
 }
 
 BPTInsertResult bpt_insert(BPTree *tree, int key)
@@ -347,21 +380,26 @@ BPTInsertResult bpt_insert(BPTree *tree, int key)
     uint32_t saved = tree->state;
     Tower *record, *left_entry = NULL;
     Node *new_root = NULL;
-    if (!reserve_entry(tree, &record)) {
+    if (!reserve_entry(tree, key, &record)) {
         goto failed;
     }
+    int incoming = key;
     for (size_t i = depth + 1; i > 0; --i) {
         Frame *f = &path[i - 1];
         if (f->node->count < tree->order) {
             break;
         }
         f->right = new_node(tree, f->node->leaf);
-        if (!f->right || !reserve_entry(tree, &f->promotion)) {
+        if (tree->config.height == skip_list_learned_height) {
+            incoming = split_minimum(f->node, incoming);
+        }
+        if (!f->right || !reserve_entry(tree, incoming, &f->promotion)) {
             goto failed;
         }
         if (i == 1) {
             new_root = new_node(tree, false);
-            if (!new_root || !reserve_entry(tree, &left_entry)) {
+            int minimum = first(f->node)->key;
+            if (!new_root || !reserve_entry(tree, key < minimum ? key : minimum, &left_entry)) {
                 goto failed;
             }
         }
@@ -425,11 +463,11 @@ static void join(Node *left, Node *right)
 
 static void rebalance(BPTree *tree, Node *parent, Entry *edge)
 {
-    Entry *previous = locate(parent, edge->key, NULL).left;
+    Tower *prev[SKIP_LIST_MAX_HEIGHT];
+    Entry *previous = locate(parent, edge->key, prev).left;
     Entry *left = previous ? previous : edge;
     Entry *right = previous ? edge : successor(parent, edge);
     Node *sibling = previous ? left->child : right->child;
-    Tower *prev[SKIP_LIST_MAX_HEIGHT];
     if (sibling->count > (tree->order + 1) / 2) {
         /* Borrow the nearest boundary entry, preserving its height. */
         Entry *boundary = previous ? route(sibling, INT_MAX) : first(sibling);
