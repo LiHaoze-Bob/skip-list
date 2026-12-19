@@ -36,3 +36,23 @@ build/test_skip_list_sanitize build/test_span_skip_list_sanitize: TEST_FLAGS = $
 
 build:
 	mkdir -p $@
+
+.PHONY: test-bptree sanitize-bptree benchmark-bptree
+
+test: test-bptree
+sanitize: sanitize-bptree
+
+test-bptree: build/test_bptree
+	./build/test_bptree
+
+sanitize-bptree: build/test_bptree_sanitize
+	./build/test_bptree_sanitize
+
+benchmark-bptree: build/benchmark_bptree
+	./build/benchmark_bptree
+
+build/benchmark_bptree: benchmark_bptree.c
+build/test_bptree build/test_bptree_sanitize: test_bptree.c
+build/test_bptree_sanitize: TEST_FLAGS = $(SANITIZERS)
+build/benchmark_bptree build/test_bptree build/test_bptree_sanitize: bptree.c bptree.h $(BASELINE) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(TEST_FLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@

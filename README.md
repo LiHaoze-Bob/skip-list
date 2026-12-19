@@ -42,3 +42,9 @@ CSV 每行记录参数、实际层高、节点平均高度和插入、查找、�
 - `skip_list_range_count(list, low, high)` 统计闭区间内的键数，左端大于右端时返回 0。
 
 [C 语言接口](skip_list.h) · [实现说明](Implementation.md)
+
+## B+ 树节点对比
+
+同一套 B+ 树支持跳表、单链表、线性扫描数组和二分查找数组。运行 `make test-bptree` 检查四种实现，运行 `make -s benchmark-bptree` 输出按阶数分组的 CSV。
+
+[B+ 树接口](bptree.h) · [复杂度证明、实验方法与结果](BPlusTree.md)
