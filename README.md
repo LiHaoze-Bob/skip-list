@@ -1,48 +1,36 @@
 # 跳表与 B+ 树
 
-需要 Make 和支持 C11 的编译器。在项目根目录运行 `make test` 检查正确性，运行 `make sanitize` 检查内存访问和未定义行为。
+用 C11 实现跳表和 B+ 树。Span 跳表记录每条链接跨过的底层步数，用于加速排名和区间计数。学习版（Learning-Augmented Skip List）根据历史查询频率提高热点键的层高，也可用于 B+ 树节点。
 
-## 运行默认实验
+## 编译与测试
 
-```sh
-make -s benchmark         # 普通跳表
-make -s benchmark-span    # Span 跳表
-make -s benchmark-bptree  # B+ 树节点对比
-```
-
-结果以 CSV 输出到终端。在命令末尾加 `> results.csv` 可保存到文件。
-
-## 对比普通跳表和 Span 跳表
-
-两版默认测量插入、查找和删除。Span 额外记录每条链接跨过的元素数。用相同参数加上 `--order-stats`，可比较排名、按排名查找和区间计数的耗时。
+需要 Make 和支持 C11 的编译器。在项目根目录运行以下命令。
 
 ```sh
-make build/benchmark build/benchmark_span
-./build/benchmark      -n 10000 -p 0.5 -s 42 --order-stats > build/plain.csv
-./build/benchmark_span -n 10000 -p 0.5 -s 42 --order-stats > build/span.csv
+make test                  # 正确性测试
+make sanitize              # 内存访问和未定义行为检查
+make build/benchmark build/benchmark_span build/benchmark_bptree
 ```
 
-`-n` 指定键数，`-p` 指定晋升概率，`-s` 指定随机种子。对比两份 CSV 中的 `rank_ms`、`select_ms` 和 `range_count_ms`，每项为最多 1000 次查询的总耗时（毫秒）。
-
-## Learning-Augmented Skip List
-
-学习版根据历史查询频率提高热点键的最低层高，再随机晋升。加上 `--learned`，程序先用一批查询统计频率，再用另一批查询对比普通版和学习版。两批查询都约有 80% 的概率从 8 个热点键中抽取。
+## 运行实验
 
 ```sh
-make build/benchmark build/benchmark_bptree
-./build/benchmark --learned -n 100000 -p 0.5
-./build/benchmark_bptree --learned -n 30000 -m 1024 -r 3
+# 比较普通跳表与 Span 跳表的排名、按排名查找和区间计数
+./build/benchmark      -n 10000 -p 0.5 --order-stats
+./build/benchmark_span -n 10000 -p 0.5 --order-stats
+
+# 比较 B+ 树节点中的跳表、单链表、线性查找数组和二分查找数组
+./build/benchmark_bptree -n 30000 -m 1024 -r 3
+
+# 在相同的热点查询下对比普通版与学习版
+./build/benchmark        -n 100000 -p 0.5 --learned
+./build/benchmark_bptree -n 30000 -m 1024 -r 3 --learned
 ```
 
-CSV 中带 `_learned` 后缀的是学习版。自定义预测时，用 `SkipListPrediction` 提供键数和频率回调，跳表设置 `config.prediction` 和 `config.height = skip_list_learned_height`，B+ 树调用 `bpt_create_learned`。预测上下文由调用方维护。[算法参考（Algorithm 1）](https://arxiv.org/pdf/2402.10457)
+`-n` 指定键数，`-p` 指定晋升概率，`-m` 指定 B+ 树阶数，`-r` 指定重复轮数。用 `--help` 查看全部参数。
 
-## 对比 B+ 树节点
+`--learned` 用一批查询估计频率，再用另一批查询测试。两批查询都有约 80% 的概率从 8 个热点键中抽取。结果中带 `_learned` 后缀的行对应学习版。
 
-```sh
-make build/benchmark_bptree
-./build/benchmark_bptree -n 30000 -m 4096 -r 3 -s 42 > build/bptree.csv
-```
+结果以 CSV 输出，可在命令末尾加 `> results.csv` 保存。跳表报告各阶段总耗时（毫秒），B+ 树报告单次操作平均耗时（纳秒）。
 
-`-m` 指定阶数，省略时依次测试 16、128、1024、4096 阶。`-r` 指定重复轮数。每轮对比跳表、单链表、顺序扫描数组和二分查找数组，耗时单位为纳秒/次。
-
-[跳表实现说明](Implementation.md) · [B+ 树复杂度证明与实验结果](BPlusTree.md)
+[理论分析](theory.md) · [跳表实现](Implementation.md) · [B+ 树实验](BPlusTree.md) · [学习增强算法](https://arxiv.org/pdf/2402.10457)
