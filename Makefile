@@ -5,7 +5,7 @@ BASELINE = skip_list.c $(COMMON)
 SPAN = span_skip_list.c $(COMMON)
 HISTORY = benchmark_history.c benchmark_history.h
 
-.PHONY: test sanitize benchmark benchmark-span
+.PHONY: test sanitize benchmark benchmark-span benchmark-learned
 
 test: build/test_skip_list build/test_span_skip_list
 	./build/test_skip_list
@@ -21,11 +21,17 @@ benchmark: build/benchmark
 benchmark-span: build/benchmark_span
 	./build/benchmark_span
 
+benchmark-learned: build/benchmark_learned
+	./build/benchmark_learned
+
 build/benchmark: $(BASELINE) benchmark.c $(HISTORY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
 
 build/benchmark_span: $(SPAN) benchmark.c $(HISTORY) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DBENCHMARK_VARIANT='"span"' $(filter %.c,$^) $(LDFLAGS) -o $@
+
+build/benchmark_learned: experiments/benchmark_learned.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDFLAGS) -lm -o $@
 
 build/test_skip_list build/test_skip_list_sanitize: $(BASELINE) test_skip_list.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(TEST_FLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@

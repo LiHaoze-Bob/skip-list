@@ -9,7 +9,7 @@
 ```sh
 make test                  # 正确性测试
 make sanitize              # 内存访问和未定义行为检查
-make build/benchmark build/benchmark_span build/benchmark_bptree
+make build/benchmark build/benchmark_span build/benchmark_bptree build/benchmark_learned
 ```
 
 ## 运行实验
@@ -27,6 +27,13 @@ make build/benchmark build/benchmark_span build/benchmark_bptree
 
 # B+ 树：加上 --learned，对比普通跳表节点与学习增强跳表节点
 ./build/benchmark_bptree -n 30000 -m 1024 -r 3 --learned
+
+# 学习增强跳表：对比不同 Zipfian 偏斜度及噪声/反向预测下的查找开销
+./build/benchmark_learned -n 100000 -q 300000 -r 5
+
+# 批量运行全部实验套件并生成图表（输出至 experiments/results/ 与 experiments/figures_report/）
+python3 experiments/run_all_benchmarks.py
+python3 experiments/plot_results.py
 ```
 
 `-n` 指定键数，`-p` 指定晋升概率，`-m` 指定 B+ 树阶数，`-r` 指定重复轮数。用 `--help` 查看全部参数。
@@ -35,4 +42,4 @@ make build/benchmark build/benchmark_span build/benchmark_bptree
 
 结果以 CSV 输出，可在命令末尾加 `> results.csv` 保存。跳表报告各阶段总耗时（毫秒），B+ 树报告单次操作平均耗时（纳秒）。
 
-[理论分析](theory.md) · [跳表实现](Implementation.md) · [B+ 树实验](BPlusTree.md) · [学习增强算法](https://arxiv.org/pdf/2402.10457)
+[理论分析](theory.md) · [跳表实现](Implementation.md) · [B+ 树实验](BPlusTree.md) · [实验结果与讨论](Experiments_and_Discussion.md) · [学习增强算法](https://arxiv.org/pdf/2402.10457)

@@ -1,3 +1,6 @@
+#ifdef __MINGW32__
+#define __USE_MINGW_ANSI_STDIO 1
+#endif
 #include "bptree.h"
 #include "benchmark_history.h"
 
@@ -8,6 +11,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* High-resolution batch timer returning average nanoseconds per operation. */
+#ifdef _WIN32
+#include <windows.h>
+typedef uint64_t BenchTimestamp;
+static BenchTimestamp bench_now(void)
+{
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    return (uint64_t)counter.QuadPart;
+}
+static double ns_per_op(BenchTimestamp start, size_t n)
+{
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    return 1e9 * (double)(bench_now() - start) / (double)freq.QuadPart / (double)n;
+}
+#else
+typedef clock_t BenchTimestamp;
+static BenchTimestamp bench_now(void)
+{
+    return clock();
+}
+static double ns_per_op(BenchTimestamp start, size_t n)
+{
+    return 1e9 * (double)(clock() - start) / CLOCKS_PER_SEC / n;
+}
+#endif
 
 static const char *const names[] = {
     [BPT_SKIP_LIST] = "skip_list",
@@ -28,11 +59,6 @@ static void shuffle(int *keys, size_t n, uint32_t *state)
     }
 }
 
-static double ns_per_op(clock_t start, size_t n)
-{
-    return 1e9 * (double)(clock() - start) / CLOCKS_PER_SEC / n;
-}
-
 static bool measure(BPTBackend backend, size_t order, uint32_t seed, size_t n,
                     const int *insert, const int *query, const int *remove_keys,
                     BPTStats *reference, const QueryHistory *history)
@@ -47,7 +73,7 @@ static bool measure(BPTBackend backend, size_t order, uint32_t seed, size_t n,
     if (!tree) {
         return false;
     }
-    clock_t start = clock();
+    BenchTimestamp start = bench_now();
     for (size_t i = 0; i < n; ++i) {
         if (bpt_insert(tree, insert[i]) != BPT_INSERTED) {
             bpt_destroy(tree);
@@ -62,19 +88,19 @@ static bool measure(BPTBackend backend, size_t order, uint32_t seed, size_t n,
     }
 
     size_t hits = 0, false_hits = 0, removed = 0;
-    start = clock();
+    start = bench_now();
     for (size_t i = 0; i < n; ++i) {
         hits += bpt_contains(tree, query[i]);
     }
     double hit_ns = ns_per_op(start, n);
 
-    start = clock();
+    start = bench_now();
     for (size_t i = 0; i < n; ++i) {
         false_hits += bpt_contains(tree, query[i] + 1);
     }
     double miss_ns = ns_per_op(start, n);
 
-    start = clock();
+    start = bench_now();
     for (size_t i = 0; i < n; ++i) {
         removed += bpt_delete(tree, remove_keys[i]);
     }
